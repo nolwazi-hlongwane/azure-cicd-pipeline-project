@@ -1,0 +1,5 @@
+main.json
+*.json.bak
+.env
+*.env
+.DS_Store

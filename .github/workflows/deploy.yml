@@ -1,0 +1,120 @@
+# ================================================================
+# PIPELINE: Azure Bicep CI/CD Deployment
+# AUTHOR: Nolwazi Hlongwane
+# PURPOSE: Automatically validates and deploys Bicep template
+#          to Azure on every push to main branch
+# ================================================================
+
+name: Deploy Azure Infrastructure
+
+# ================================================================
+# TRIGGER
+# Pipeline runs automatically on every push to main branch
+# Also allows manual trigger from GitHub Actions UI
+# ================================================================
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+# ================================================================
+# ENVIRONMENT VARIABLES
+# Centralised config — change once, applies everywhere in pipeline
+# ================================================================
+
+env:
+  RESOURCE_GROUP: rg-afcicd-dev-001
+  LOCATION: southafricanorth
+  DEPLOYMENT_NAME: deploy-afcicd-dev
+  TEMPLATE_FILE: main.bicep
+  PARAMETERS_FILE: parameters.dev.json
+
+# ================================================================
+# JOBS
+# ================================================================
+
+jobs:
+  validate-and-deploy:
+    name: Validate and Deploy Bicep
+    runs-on: ubuntu-latest
+
+    steps:
+
+      # --------------------------------------------------------
+      # STEP 1: Check out the code from GitHub
+      # --------------------------------------------------------
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # --------------------------------------------------------
+      # STEP 2: Login to Azure using Service Principal
+      # Credentials stored as GitHub secret — never in code
+      # --------------------------------------------------------
+      - name: Login to Azure
+        uses: azure/login@v1
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      # --------------------------------------------------------
+      # STEP 3: Install Bicep CLI on the pipeline runner
+      # --------------------------------------------------------
+      - name: Install Bicep CLI
+        run: az bicep install
+
+      # --------------------------------------------------------
+      # STEP 4: Validate Bicep template — catches errors before deploy
+      # This is the CI part — Continuous Integration
+      # --------------------------------------------------------
+      - name: Validate Bicep template
+        run: |
+          echo "Validating Bicep template..."
+          az bicep build --file ${{ env.TEMPLATE_FILE }}
+          echo "Validation passed"
+
+      # --------------------------------------------------------
+      # STEP 5: Run what-if analysis — shows what WOULD change
+      # Safe preview of changes before applying them
+      # --------------------------------------------------------
+      - name: Run What-If analysis
+        run: |
+          echo "Running what-if analysis..."
+          az deployment group what-if \
+            --name ${{ env.DEPLOYMENT_NAME }}-whatif \
+            --resource-group ${{ env.RESOURCE_GROUP }} \
+            --template-file ${{ env.TEMPLATE_FILE }} \
+            --parameters @${{ env.PARAMETERS_FILE }}
+
+      # --------------------------------------------------------
+      # STEP 6: Deploy to Azure — the CD part
+      # Continuous Deployment — runs only after validation passes
+      # --------------------------------------------------------
+      - name: Deploy Bicep template
+        run: |
+          echo "Deploying to Azure..."
+          az deployment group create \
+            --name ${{ env.DEPLOYMENT_NAME }}-${{ github.run_number }} \
+            --resource-group ${{ env.RESOURCE_GROUP }} \
+            --template-file ${{ env.TEMPLATE_FILE }} \
+            --parameters @${{ env.PARAMETERS_FILE }} \
+            --verbose
+          echo "Deployment complete"
+
+      # --------------------------------------------------------
+      # STEP 7: Show deployment outputs
+      # --------------------------------------------------------
+      - name: Show deployment outputs
+        run: |
+          az deployment group show \
+            --name ${{ env.DEPLOYMENT_NAME }}-${{ github.run_number }} \
+            --resource-group ${{ env.RESOURCE_GROUP }} \
+            --query "properties.outputs" \
+            --output table
+
+      # --------------------------------------------------------
+      # STEP 8: Logout of Azure — security best practice
+      # --------------------------------------------------------
+      - name: Logout of Azure
+        run: az logout
+        if: always()
